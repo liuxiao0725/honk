@@ -1,0 +1,42 @@
+name: Hope UI Preview
+
+on:
+  push:
+    branches: [hope-ui]
+    paths:
+      - "hope-ui/**"
+      - ".github/workflows/hope-ui.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package Hope UI
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: hope-ui
+      - name: Validate static frontend
+        run: |
+          set -euo pipefail
+          test -s hope-ui/index.html
+          grep -q 'api/v1/runtime' hope-ui/index.html
+          grep -q 'api/v1/groups' hope-ui/index.html
+          grep -q 'api/v1/nodes' hope-ui/index.html
+          grep -q 'api/v1/connections' hope-ui/index.html
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          tar -czf dist/hope-ui-preview.tar.gz -C hope-ui .
+      - name: Upload preview
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hope-ui-preview
+          path: dist/hope-ui-preview.tar.gz
+          if-no-files-found: error
+          retention-days: 14
