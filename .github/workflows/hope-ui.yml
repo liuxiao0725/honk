@@ -23,10 +23,10 @@ jobs:
       - name: Validate static frontend
         run: |
           set -euo pipefail
-          test -s hope-ui/index.html
-          grep -q 'api/v1/runtime' hope-ui/index.html
-          grep -q 'api/v1/groups' hope-ui/index.html
-          grep -q 'api/v1/nodes' hope-ui/index.html
+          test -s hope-ui/app.js
+          grep -q 'api/v1/runtime' hope-ui/app.js
+          grep -q 'api/v1/groups' hope-ui/app.js
+          grep -q 'api/v1/nodes' hope-ui/app.js
           grep -q 'api/v1/connections' hope-ui/app.js
           node --check hope-ui/app.js
       - name: Package
