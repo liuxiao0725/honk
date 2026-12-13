@@ -27,7 +27,8 @@ jobs:
           grep -q 'api/v1/runtime' hope-ui/index.html
           grep -q 'api/v1/groups' hope-ui/index.html
           grep -q 'api/v1/nodes' hope-ui/index.html
-          grep -q 'api/v1/connections' hope-ui/index.html
+          grep -q 'api/v1/connections' hope-ui/app.js
+          node --check hope-ui/app.js
       - name: Package
         run: |
           set -euo pipefail
