@@ -1,0 +1,161 @@
+name: Hope ARM64 Build
+
+on:
+  push:
+    branches: [hope-ui]
+    paths:
+      - "hope-ui/**"
+      - ".github/workflows/hope-build.yml"
+      - "crates/**"
+      - "ci/**"
+      - "rust-toolchain.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hope-arm64-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-ebpf:
+    name: Build verified eBPF object
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: hope-ui
+      - name: Read eBPF Rust toolchain
+        id: toolchain
+        run: echo "ebpf=$(grep -oP '^channel\s*=\s*\"\K[^\"]+' crates/honk-ebpf/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust nightly
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: ${{ steps.toolchain.outputs.ebpf }}
+          components: rust-src, llvm-tools
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: hope-ebpf-${{ steps.toolchain.outputs.ebpf }}
+          cache-on-failure: true
+          workspaces: |
+            crates/honk-ebpf -> target
+      - name: Install zstd
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y zstd
+      - name: Install pinned bpf-linker
+        run: |
+          set -euo pipefail
+          source .github/ci/pins.env
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/bpf-linker.tar.zst" \
+            "https://github.com/aya-rs/bpf-linker/releases/download/v$BPF_LINKER_VERSION/bpf-linker-x86_64-unknown-linux-musl.tar.zst"
+          echo "$BPF_LINKER_SHA256  $RUNNER_TEMP/bpf-linker.tar.zst" | sha256sum -c -
+          zstd -dc "$RUNNER_TEMP/bpf-linker.tar.zst" | tar -xf - -C "$CARGO_HOME/bin"
+          bpf-linker --version
+      - name: Build and verify eBPF object
+        working-directory: crates/honk-ebpf
+        env:
+          EBPF_TOOLCHAIN: ${{ steps.toolchain.outputs.ebpf }}
+        run: |
+          set -euo pipefail
+          cargo build --release -Zbuild-std=core --target bpfel-unknown-none
+          readelf -S target/bpfel-unknown-none/release/honk-ebpf | grep -q '\.BTF'
+          printf '%s' "$EBPF_TOOLCHAIN" > target/bpfel-unknown-none/release/honk-ebpf.toolchain
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hope-ebpf
+          path: |
+            crates/honk-ebpf/target/bpfel-unknown-none/release/honk-ebpf
+            crates/honk-ebpf/target/bpfel-unknown-none/release/honk-ebpf.toolchain
+          retention-days: 1
+          if-no-files-found: error
+
+  build-arm64:
+    name: Build MT7986A ARM64 static binary + Hope UI
+    needs: [build-ebpf]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: hope-ui
+          fetch-depth: 0
+      - name: Read stable Rust toolchain
+        id: toolchain
+        run: echo "stable=$(grep -oP '^channel\s*=\s*\"\K[^\"]+' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: ${{ steps.toolchain.outputs.stable }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: hope-aarch64-musl-stock
+          cache-on-failure: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hope-ebpf
+          path: crates/honk-ebpf/target/bpfel-unknown-none/release
+      - name: Verify and stamp eBPF object
+        run: |
+          set -euo pipefail
+          ebpf=crates/honk-ebpf/target/bpfel-unknown-none/release/honk-ebpf
+          expected=$(grep -oP '^channel\s*=\s*\"\K[^\"]+' crates/honk-ebpf/rust-toolchain.toml)
+          readelf -S "$ebpf" | grep -q '\.BTF'
+          cmp -s "${ebpf}.toolchain" <(printf '%s' "$expected")
+          touch "$ebpf" "${ebpf}.toolchain"
+      - name: Build Honk for aarch64-unknown-linux-musl
+        run: |
+          set -euo pipefail
+          command -v docker
+          ci/build-musl.sh honk-core --no-default-features --features "ebpf,native-api,clash-api,rprx"
+          file target/aarch64-unknown-linux-musl/release/honk-core
+          target/aarch64-unknown-linux-musl/release/honk-core --version
+      - name: Package Hope bundle
+        run: |
+          set -euo pipefail
+          mkdir -p dist/hope-mt7986a/usr/bin dist/hope-mt7986a/usr/share/hope-ui
+          install -m 0755 target/aarch64-unknown-linux-musl/release/honk-core dist/hope-mt7986a/usr/bin/honk-core
+          cp -R hope-ui/. dist/hope-mt7986a/usr/share/hope-ui/
+          cp LICENSE README.md dist/hope-mt7986a/
+          cat > dist/hope-mt7986a/INSTALL-HOPE.txt <<'EOF'
+          Hope bundle for ARM64 / MT7986A
+          =================================
+
+          This package contains a static aarch64-unknown-linux-musl Honk binary
+          built with eBPF + Native API + Clash API + RPRX, using the stock allocator
+          (jemalloc is disabled), plus the independent Hope web dashboard.
+
+          Copy:
+            usr/bin/honk-core       -> /usr/bin/honk-core
+            usr/share/hope-ui/      -> /usr/share/hope-ui/
+
+          Enable the Native API in the Honk startup configuration:
+
+          experimental {
+              native_api {
+                  enabled: true
+                  listen: '127.0.0.1:9527'
+                  secret: 'REPLACE_WITH_A_LONG_RANDOM_TOKEN'
+                  allow_anonymous_loopback: false
+                  ui: '/usr/share/hope-ui'
+              }
+          }
+
+          The loopback listener is safe by default but is not reachable from
+          another LAN device. To use Hope remotely, deliberately bind the API
+          to a trusted router LAN address, restrict access with the router
+          firewall and Honk host/origin controls, and keep a strong secret.
+          Never expose the management API directly to the public internet.
+
+          This is a binary + static UI bundle, not an OpenWrt IPK and not an
+          automatic service/init-script installer. Preserve your existing
+          configuration and make a backup before replacing a running binary.
+          EOF
+          tar -czf dist/hope-mt7986a-arm64-musl-stock.tar.gz -C dist/hope-mt7986a .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hope-mt7986a-arm64-musl-stock
+          path: dist/hope-mt7986a-arm64-musl-stock.tar.gz
+          if-no-files-found: error
+          retention-days: 14
