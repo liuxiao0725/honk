@@ -26,7 +26,7 @@ input{background:#0d1728;color:var(--text);border:1px solid var(--line);border-r
 (()=>{'use strict';
 const $=id=>document.getElementById(id);let base=sessionStorage.getItem('hope.api')||location.origin;let token=sessionStorage.getItem('hope.token')||'';let timer=null;
 const headers=()=>token?{'Authorization':'Bearer '+token}:{};const fmt=n=>{n=Number(n)||0;return n>=1073741824?(n/1073741824).toFixed(2)+' GB':n>=1048576?(n/1048576).toFixed(1)+' MB':n>=1024?(n/1024).toFixed(1)+' KB':Math.round(n)+' B'};
-const rate=n=>fmt(n)+'/s';const pick=(o,...keys)=>{for(const k of keys)if(o&&o[k]!==undefined&&o[k]!==null)return o[k];return null};const arr=x=>Array.isArray(x)?x:Array.isArray(x?.items)?x.items:Array.isArray(x?.data)?x.data:[];
+const rate=n=>fmt(n)+'/s';const pick=(o,...keys)=>{for(const k of keys)if(o&&o[k]!==undefined&&o[k]!==null)return o[k];return null};const arr=x=>Array.isArray(x)?x:['groups','nodes','items','data'].map(k=>x?.[k]).find(Array.isArray)||[];
 async function api(path){const r=await fetch(base.replace(/\/$/,'')+path,{headers:headers(),cache:'no-store'});if(!r.ok)throw new Error(path+' · HTTP '+r.status);return r.json()}
 function showStatus(ok,msg){$('dot').className='dot'+(ok?' on':'');$('statusText').textContent=msg}
 function renderList(id,items,kind){const root=$(id);root.innerHTML='';if(!items.length){root.innerHTML='<div class="empty">暂无数据</div>';return}
